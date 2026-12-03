@@ -124,6 +124,26 @@ export function targetLabel(value: Target): string {
       : `${value.owner}/${value.repo}#${value.number}`;
 }
 
+/**
+ * A tool call may name a local unix socket and nothing else.
+ *
+ * The CLI also accepts tcp: and exec: endpoints for trusted local use. Reached
+ * through the gh_monitor tool, exec: runs a command under the operator's
+ * account and tcp: dials an arbitrary host, and the caller of that tool can be
+ * a session woken by a pull-request comment. The tool therefore refuses both
+ * schemes and keeps the endpoint surface to a socket on this machine.
+ */
+export function validateBackendEndpoint(endpoint: string): string | undefined {
+  const trimmed = endpoint.trim();
+  if (!trimmed || trimmed === "unix:") {
+    return "backend_endpoint must be a unix: endpoint with a socket path; exec: and tcp: are not accepted from the tool";
+  }
+  if (trimmed.split(":", 1)[0] !== "unix") {
+    return "backend_endpoint must be a unix: endpoint; exec: and tcp: are not accepted from the tool";
+  }
+  return undefined;
+}
+
 export function buildMonitorArgs(
   value: Target,
   options: MonitorOptions = {},

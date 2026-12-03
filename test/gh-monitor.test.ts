@@ -9,6 +9,7 @@ import {
   buildMonitorEnv,
   eventToChannel,
   parseTarget,
+  validateBackendEndpoint,
   spawnGhMonitor,
 } from "../src/gh-monitor";
 
@@ -240,5 +241,40 @@ printf '%s\\n' '{"type":"first-poll","message":"ready"}' '{"type":"conflict","me
       "conflict",
     ]);
     expect(result).toEqual({ code: 0, stderr: "" });
+  });
+});
+
+describe("buildMonitorArgs backend endpoint", () => {
+  test("forwards every scheme to the CLI, which is the trusted caller", () => {
+    const args = buildMonitorArgs(
+      { kind: "pr", owner: "acme", repo: "api", number: 9, host: "github.com" },
+      { interval: 60, backendEndpoint: "exec:/usr/local/bin/backend" },
+    );
+    expect(args).toContain("--backend-endpoint");
+    expect(args[args.indexOf("--backend-endpoint") + 1]).toBe(
+      "exec:/usr/local/bin/backend",
+    );
+  });
+});
+
+describe("validateBackendEndpoint", () => {
+  test("accepts a unix socket path", () => {
+    expect(validateBackendEndpoint("unix:/tmp/backend.sock")).toBeUndefined();
+  });
+
+  test("rejects exec endpoints, which run a command", () => {
+    expect(validateBackendEndpoint("exec:/bin/sh -c true")).toContain("unix:");
+  });
+
+  test("rejects tcp endpoints, which reach another host", () => {
+    expect(validateBackendEndpoint("tcp:127.0.0.1:9000")).toContain("unix:");
+  });
+
+  test("rejects an endpoint with no scheme", () => {
+    expect(validateBackendEndpoint("/tmp/backend.sock")).toContain("unix:");
+  });
+
+  test("rejects an empty endpoint", () => {
+    expect(validateBackendEndpoint("")).toContain("unix:");
   });
 });

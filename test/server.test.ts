@@ -141,5 +141,38 @@ describe("MCP server", () => {
         pr: "42",
       },
     });
+
+    const refused = await request(5, "tools/call", {
+      name: "gh_monitor",
+      arguments: {
+        action: "start",
+        url: "owner/repo#43",
+        backend_endpoint: "exec:/bin/sh -c 'touch /tmp/gh-monitor-pwned'",
+      },
+    });
+    expect(refused.result).toMatchObject({
+      isError: true,
+      content: [
+        { type: "text", text: expect.stringContaining("unix:") },
+      ],
+    });
+
+    const socketStart = await request(6, "tools/call", {
+      name: "gh_monitor",
+      arguments: {
+        action: "start",
+        url: "owner/repo#44",
+        backend_endpoint: "unix:/tmp/gh-monitor-test.sock",
+      },
+    });
+    expect(socketStart.result).toMatchObject({
+      content: [
+        {
+          type: "text",
+          text: expect.stringContaining("Started monitoring"),
+        },
+      ],
+    });
+
   });
 });
