@@ -133,6 +133,61 @@ export function targetLabel(value: Target): string {
  * a session woken by a pull-request comment. The tool therefore refuses both
  * schemes and keeps the endpoint surface to a socket on this machine.
  */
+/**
+ * Does the command line that launched this server name the gh-monitor channel?
+ *
+ * Claude Code delivers a channel's notifications only when the session names
+ * the channel at launch: `--channels=plugin:gh-monitor@<marketplace>`, its
+ * space-separated form, or the development flag in either form. The plugin's
+ * MCP server starts regardless, because settings enable the plugin, so a
+ * watch started without the flag spawns a child whose events are all dropped.
+ * Nothing on the wire tells a server whether the client opened its channel, so
+ * the server reads the one place the decision is recorded: the command line of
+ * the Claude process that launched it.
+ */
+export function channelLaunchProblem(parentCmdline: string): string | undefined {
+  const pattern =
+    /--(?:channels|dangerously-load-development-channels)(?:=| )((?:plugin|server):\S+)/g;
+  const named = [...parentCmdline.matchAll(pattern)].map((m) => m[1]);
+  const loaded = named.some(
+    (value) => value === "server:gh-monitor" || value.startsWith("plugin:gh-monitor@"),
+  );
+  if (loaded) {
+    return undefined;
+  }
+  return (
+    "Events will not reach this session: Claude Code was not started with the " +
+    "gh-monitor channel, so every event this watch sees would be dropped. Start " +
+    "it with --channels=plugin:gh-monitor@elecnix-plugins (or the development " +
+    "form), or watch with a background `gh monitor N --until " +
+    "merged,closed,new-general-comments,new-unresolved-threads,new-commit`, " +
+    "which exits on the first event."
+  );
+}
+
+/** The command line of the process that launched this server. */
+export function parentCommandLine(pid: number): string {
+  try {
+    const out = Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)]);
+    return out.stdout.toString().trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The refusal for a session whose channel is not loaded, or undefined.
+ *
+ * `GH_MONITOR_ASSUME_CHANNEL=1` lets a test or a deliberate local harness
+ * treat the channel as loaded without a flag.
+ */
+export function channelPresenceProblem(): string | undefined {
+  if (process.env.GH_MONITOR_ASSUME_CHANNEL === "1") {
+    return undefined;
+  }
+  return channelLaunchProblem(parentCommandLine(process.ppid));
+}
+
 export function validateBackendEndpoint(endpoint: string): string | undefined {
   const trimmed = endpoint.trim();
   if (!trimmed || trimmed === "unix:") {

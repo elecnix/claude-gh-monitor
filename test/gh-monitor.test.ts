@@ -9,6 +9,7 @@ import {
   buildMonitorEnv,
   eventToChannel,
   parseTarget,
+  channelLaunchProblem,
   validateBackendEndpoint,
   spawnGhMonitor,
 } from "../src/gh-monitor";
@@ -276,5 +277,53 @@ describe("validateBackendEndpoint", () => {
 
   test("rejects an empty endpoint", () => {
     expect(validateBackendEndpoint("")).toContain("unix:");
+  });
+});
+
+describe("channelLaunchProblem", () => {
+  test("accepts the plain channel flag with =", () => {
+    expect(
+      channelLaunchProblem(
+        "claude --channels=plugin:gh-monitor@elecnix-plugins",
+      ),
+    ).toBeUndefined();
+  });
+
+  test("accepts the plain channel flag with a space", () => {
+    expect(
+      channelLaunchProblem(
+        "claude --channels plugin:gh-monitor@elecnix-plugins",
+      ),
+    ).toBeUndefined();
+  });
+
+  test("accepts the development flag", () => {
+    expect(
+      channelLaunchProblem(
+        "claude --dangerously-load-development-channels plugin:gh-monitor@claude-gh-monitor",
+      ),
+    ).toBeUndefined();
+  });
+
+  test("accepts the server form", () => {
+    expect(
+      channelLaunchProblem(
+        "claude --dangerously-load-development-channels=server:gh-monitor",
+      ),
+    ).toBeUndefined();
+  });
+
+  test("refuses a launch that names another plugin", () => {
+    expect(
+      channelLaunchProblem(
+        "claude --channels=plugin:telegram@claude-plugins-official",
+      ),
+    ).toContain("Events will not reach this session");
+  });
+
+  test("refuses a launch with no channel flag", () => {
+    expect(channelLaunchProblem("claude --settings /tmp/s.json")).toContain(
+      "Events will not reach this session",
+    );
   });
 });
