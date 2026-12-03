@@ -9,6 +9,7 @@ import {
   targetFromParts,
   targetKey,
   targetLabel,
+  channelPresenceProblem,
   validateBackendEndpoint,
   type ChannelEvent,
   type MonitorEvent,
@@ -222,6 +223,12 @@ async function callTool(params: Record<string, unknown> | undefined) {
 }
 
 function startAction(args: Record<string, unknown>) {
+  // Only a tool call reaches this check. The server prints nothing at startup,
+  // so a session that never calls the tool sees no warning or error.
+  const channelProblem = channelPresenceProblem();
+  if (channelProblem) {
+    return result(channelProblem, true);
+  }
   const target = targetFromArgs(args);
   const key = targetKey(target);
   const existing = monitors.get(key);

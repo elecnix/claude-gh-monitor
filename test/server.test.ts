@@ -33,7 +33,7 @@ printf '%s\\n' '{"type":"first-poll","message":"ready"}' '{"type":"conflict","me
   child = spawn("bun", ["run", "src/server.ts"], {
     cwd: process.cwd(),
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, GH_MONITOR_BIN: bin },
+    env: { ...process.env, GH_MONITOR_BIN: bin, GH_MONITOR_ASSUME_CHANNEL: "1" },
   });
   lines = createInterface({ input: child.stdout });
   lines.on("line", (line) => {
