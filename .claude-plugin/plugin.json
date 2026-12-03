@@ -1,7 +1,7 @@
 {
   "name": "gh-monitor",
   "description": "Monitor GitHub pull requests in Claude Code by wrapping the gh monitor CLI.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "author": {
     "name": "Nicolas Marchildon"
   },
