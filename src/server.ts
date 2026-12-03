@@ -9,6 +9,7 @@ import {
   targetFromParts,
   targetKey,
   targetLabel,
+  validateBackendEndpoint,
   type ChannelEvent,
   type MonitorEvent,
   type MonitorHandle,
@@ -183,7 +184,7 @@ function toolDefinition() {
         backend_endpoint: {
           type: "string",
           description:
-            "Forwarded to gh monitor --backend-endpoint, such as unix:/path or exec:command.",
+            "Forwarded to gh monitor --backend-endpoint. The tool accepts a unix: socket path only; exec: and tcp: endpoints are refused.",
         },
         instance: {
           type: "string",
@@ -391,6 +392,17 @@ function targetFromArgs(args: Record<string, unknown>): Target {
   );
 }
 
+function validatedEndpoint(args: Record<string, unknown>): string | undefined {
+  if (typeof args.backend_endpoint !== "string") {
+    return undefined;
+  }
+  const problem = validateBackendEndpoint(args.backend_endpoint);
+  if (problem) {
+    throw new Error(problem);
+  }
+  return args.backend_endpoint.trim();
+}
+
 function optionsFromArgs(args: Record<string, unknown>): MonitorOptions {
   return {
     interval:
@@ -401,10 +413,7 @@ function optionsFromArgs(args: Record<string, unknown>): MonitorOptions {
       ? args.events.filter((item): item is string => typeof item === "string")
       : undefined,
     backend: typeof args.backend === "string" ? args.backend : undefined,
-    backendEndpoint:
-      typeof args.backend_endpoint === "string"
-        ? args.backend_endpoint
-        : undefined,
+    backendEndpoint: validatedEndpoint(args),
     instance: typeof args.instance === "string" ? args.instance : undefined,
   };
 }
