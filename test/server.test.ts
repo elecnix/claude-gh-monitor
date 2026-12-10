@@ -118,7 +118,7 @@ describe("MCP server", () => {
         experimental: { "claude/channel": {} },
         tools: { listChanged: false },
       },
-      serverInfo: { name: "claude-gh-monitor", version: "0.1.3" },
+      serverInfo: { name: "claude-gh-monitor", version: "0.1.4" },
     });
 
     child.stdin.write(
