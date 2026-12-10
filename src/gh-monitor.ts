@@ -203,16 +203,14 @@ export function buildMonitorArgs(
   value: Target,
   options: MonitorOptions = {},
 ): string[] {
-  const interval = Math.max(
-    MIN_INTERVAL_SECONDS,
-    Math.floor(options.interval ?? 60),
-  );
-  const args = [
-    "-R",
-    `${value.owner}/${value.repo}`,
-    "--interval",
-    String(interval),
-  ];
+  const args = ["-R", `${value.owner}/${value.repo}`];
+  // Without an interval, gh monitor applies its own default (300 s). A short
+  // default here multiplied REST polling across every watch whenever the
+  // event broker fell back to polling, and spent the account's rate limit.
+  if (options.interval !== undefined) {
+    const interval = Math.max(MIN_INTERVAL_SECONDS, Math.floor(options.interval));
+    args.push("--interval", String(interval));
+  }
 
   if (value.kind === "run") {
     args.push("--run-id", String(value.runId ?? 0));

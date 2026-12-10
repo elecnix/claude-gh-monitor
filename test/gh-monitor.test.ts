@@ -100,6 +100,23 @@ describe("buildMonitorArgs", () => {
     ]);
   });
 
+  test("leaves the interval to gh monitor when the caller gives none", () => {
+    expect(buildMonitorArgs(target)).toEqual(["-R", "acme/api", "42"]);
+    expect(buildMonitorArgs(target, { events: ["merged"] })).not.toContain(
+      "--interval",
+    );
+  });
+
+  test("passes an explicit interval through", () => {
+    expect(buildMonitorArgs(target, { interval: 300 })).toEqual([
+      "-R",
+      "acme/api",
+      "--interval",
+      "300",
+      "42",
+    ]);
+  });
+
   test("uses the run and issue selectors", () => {
     expect(
       buildMonitorArgs(
