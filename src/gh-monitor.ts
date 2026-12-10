@@ -207,7 +207,7 @@ export function buildMonitorArgs(
   // Without an interval, gh monitor applies its own default (300 s). A short
   // default here multiplied REST polling across every watch whenever the
   // event broker fell back to polling, and spent the account's rate limit.
-  if (options.interval !== undefined) {
+  if (typeof options.interval === "number" && Number.isFinite(options.interval)) {
     const interval = Math.max(MIN_INTERVAL_SECONDS, Math.floor(options.interval));
     args.push("--interval", String(interval));
   }

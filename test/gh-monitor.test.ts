@@ -107,6 +107,14 @@ describe("buildMonitorArgs", () => {
     );
   });
 
+  test("treats a non-numeric interval as none", () => {
+    for (const interval of [Number.NaN, null, "60"]) {
+      expect(
+        buildMonitorArgs(target, { interval: interval as unknown as number }),
+      ).toEqual(["-R", "acme/api", "42"]);
+    }
+  });
+
   test("passes an explicit interval through", () => {
     expect(buildMonitorArgs(target, { interval: 300 })).toEqual([
       "-R",
