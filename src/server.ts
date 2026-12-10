@@ -170,7 +170,8 @@ function toolDefinition() {
         interval: {
           type: "number",
           minimum: 10,
-          description: "Polling interval in seconds. The gh monitor minimum is 10.",
+          description:
+            "Polling interval in seconds, minimum 10. Omit it to use gh monitor's own default (300 s), which keeps REST use low when the event broker falls back to polling.",
         },
         events: {
           type: "array",
@@ -272,7 +273,7 @@ function startAction(args: Record<string, unknown>) {
   });
 
   return result(
-    `Started monitoring ${targetLabel(target)} on ${target.host} with a ${options.interval ?? 60}s interval.`,
+    `Started monitoring ${targetLabel(target)} on ${target.host} with ${intervalLabel(options)}.`,
   );
 }
 
@@ -415,7 +416,7 @@ function optionsFromArgs(args: Record<string, unknown>): MonitorOptions {
     interval:
       typeof args.interval === "number" && Number.isFinite(args.interval)
         ? args.interval
-        : 60,
+        : undefined,
     events: Array.isArray(args.events)
       ? args.events.filter((item): item is string => typeof item === "string")
       : undefined,
@@ -423,6 +424,12 @@ function optionsFromArgs(args: Record<string, unknown>): MonitorOptions {
     backendEndpoint: validatedEndpoint(args),
     instance: typeof args.instance === "string" ? args.instance : undefined,
   };
+}
+
+function intervalLabel(options: MonitorOptions): string {
+  return options.interval === undefined
+    ? "gh monitor's default interval"
+    : `a ${options.interval}s interval`;
 }
 
 function statusText(): string {
@@ -434,8 +441,10 @@ function statusText(): string {
   for (const [key, monitor] of monitors) {
     lines.push(
       `${key}: last event ${monitor.lastEvent ?? "none"}; interval ${
-        monitor.options.interval ?? 60
-      }s${monitor.options.backend ? `; backend ${monitor.options.backend}` : ""}`,
+        monitor.options.interval === undefined
+          ? "gh monitor default"
+          : `${monitor.options.interval}s`
+      }${monitor.options.backend ? `; backend ${monitor.options.backend}` : ""}`,
     );
   }
   return lines.join("\n");

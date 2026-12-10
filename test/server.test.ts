@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
 let child: ChildProcessWithoutNullStreams;
+let argsLog: string;
 let lines: Interface;
 const pending = new Map<number, (value: Record<string, unknown>) => void>();
 interface ChannelNotification {
@@ -22,10 +23,13 @@ const channelWaiters: Array<{
 beforeAll(async () => {
   const dir = await mkdtemp(join(tmpdir(), "claude-gh-monitor-server-"));
   const bin = join(dir, "fake-gh-monitor");
+  argsLog = join(dir, "args.log");
   await writeFile(
     bin,
     `#!/bin/sh
+printf '%s\\n' "$*" >> '${argsLog}'
 printf '%s\\n' '{"type":"first-poll","message":"ready"}' '{"type":"conflict","message":"Conflict now"}'
+exec sleep 30
 `,
   );
   await chmod(bin, 0o755);
@@ -87,6 +91,19 @@ function waitForChannel(kind: string) {
   return new Promise<ChannelNotification>((resolve) => {
     channelWaiters.push({ kind, resolve });
   });
+}
+
+async function invocationsIncluding(expected: string[]): Promise<string[]> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const lines = (await readFile(argsLog, "utf8").catch(() => ""))
+      .trim()
+      .split("\n");
+    if (expected.every((line) => lines.includes(line)) || Date.now() > deadline) {
+      return lines;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 describe("MCP server", () => {
@@ -169,10 +186,32 @@ describe("MCP server", () => {
       content: [
         {
           type: "text",
-          text: expect.stringContaining("Started monitoring"),
+          text: expect.stringContaining("gh monitor's default interval"),
         },
       ],
     });
+
+    const running = await request(7, "tools/call", {
+      name: "gh_monitor",
+      arguments: { action: "status" },
+    });
+    const statusText = (running.result as { content: Array<{ text: string }> })
+      .content[0].text;
+    expect(statusText).toContain("owner/repo#42: last event conflict; interval 10s");
+    expect(statusText).toContain("owner/repo#44: last event");
+    expect(statusText).toContain("interval gh monitor default");
+    expect(statusText).not.toContain("60s");
+
+    // Each fake child appends its arguments when it runs, and nothing else
+    // orders that write before this read, so wait for both lines.
+    const invocations = await invocationsIncluding([
+      "-R owner/repo --interval 10 42",
+      "-R owner/repo 44 --backend-endpoint unix:/tmp/gh-monitor-test.sock",
+    ]);
+    expect(invocations).toContain("-R owner/repo --interval 10 42");
+    expect(invocations).toContain(
+      "-R owner/repo 44 --backend-endpoint unix:/tmp/gh-monitor-test.sock",
+    );
 
   });
 });
