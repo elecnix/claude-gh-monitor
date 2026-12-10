@@ -93,6 +93,19 @@ function waitForChannel(kind: string) {
   });
 }
 
+async function invocationsIncluding(expected: string[]): Promise<string[]> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const lines = (await readFile(argsLog, "utf8").catch(() => ""))
+      .trim()
+      .split("\n");
+    if (expected.every((line) => lines.includes(line)) || Date.now() > deadline) {
+      return lines;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 describe("MCP server", () => {
   test("advertises the channel capability and gh_monitor tool", async () => {
     const initialized = await request(1, "initialize", {
@@ -189,7 +202,12 @@ describe("MCP server", () => {
     expect(statusText).toContain("interval gh monitor default");
     expect(statusText).not.toContain("60s");
 
-    const invocations = (await readFile(argsLog, "utf8")).trim().split("\n");
+    // Each fake child appends its arguments when it runs, and nothing else
+    // orders that write before this read, so wait for both lines.
+    const invocations = await invocationsIncluding([
+      "-R owner/repo --interval 10 42",
+      "-R owner/repo 44 --backend-endpoint unix:/tmp/gh-monitor-test.sock",
+    ]);
     expect(invocations).toContain("-R owner/repo --interval 10 42");
     expect(invocations).toContain(
       "-R owner/repo 44 --backend-endpoint unix:/tmp/gh-monitor-test.sock",
