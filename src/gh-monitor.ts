@@ -27,6 +27,8 @@ export interface MonitorEvent {
   commit_short_oid?: string;
   commit_url?: string;
   degraded_surface?: string;
+  /** The CLI's own link to its daemon: `lost`, `restored` or `gone`. */
+  connection?: string;
   [key: string]: unknown;
 }
 
@@ -42,11 +44,25 @@ export interface SpawnHandlers {
 
 export interface MonitorHandle {
   child: ChildProcess;
-  stop: () => void;
+  /**
+   * Ends every process of the watch. No handler runs after the call. Resolves
+   * to true when the processes are gone, and to false when some would not end.
+   */
+  stop: () => Promise<boolean>;
 }
 
 const DEFAULT_HOST = "github.com";
 const MIN_INTERVAL_SECONDS = 10;
+
+/** How long a watch gets to end by itself, and then to die, when stopped. */
+const TERM_GRACE_MS = 2000;
+const KILL_GRACE_MS = 1000;
+const STOP_POLL_MS = 20;
+
+// A process group is how a stop reaches the extension: `gh monitor` is gh
+// plus the extension it starts, and gh dies on a signal without passing it on.
+// Windows has no process groups, so a stop there reaches gh alone.
+const OWN_GROUP = process.platform !== "win32";
 
 export function parseTarget(input: string, defaultHost?: string): Target {
   const value = input.trim();
@@ -312,14 +328,20 @@ export function spawnGhMonitor(
   const child = spawn(command.bin, command.args, {
     stdio: ["ignore", "pipe", "pipe"],
     env: buildMonitorEnv(baseEnv, targetValue) as NodeJS.ProcessEnv,
+    detached: OWN_GROUP,
   });
 
   const parser = new NdjsonParser();
   let stderr = "";
   let settled = false;
+  let stopping: Promise<boolean> | undefined;
 
   const emit = (events: MonitorEvent[]) => {
     for (const event of events) {
+      // A handler can stop the watch in the middle of a chunk.
+      if (stopping) {
+        return;
+      }
       handlers.onEvent(event);
     }
   };
@@ -329,6 +351,9 @@ export function spawnGhMonitor(
       return;
     }
     settled = true;
+    if (stopping) {
+      return;
+    }
     emit(parser.flush());
     handlers.onExit(code, stderr);
   };
@@ -346,12 +371,44 @@ export function spawnGhMonitor(
 
   return {
     child,
-    stop: () => {
-      if (!settled) {
-        child.kill("SIGTERM");
-      }
-    },
+    stop: () => (stopping ??= settled ? Promise.resolve(true) : endWatch(child)),
   };
+}
+
+/** Ends the watch's processes: SIGTERM first, then SIGKILL for what is left. */
+async function endWatch(child: ChildProcess): Promise<boolean> {
+  for (const [signal, grace] of [
+    ["SIGTERM", TERM_GRACE_MS],
+    ["SIGKILL", KILL_GRACE_MS],
+  ] as const) {
+    signalWatch(child, signal);
+    const deadline = Date.now() + grace;
+    while (Date.now() < deadline) {
+      if (!signalWatch(child, 0)) {
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS));
+    }
+  }
+  return !signalWatch(child, 0);
+}
+
+/**
+ * Signals the watch's own process group, which holds only what this watch
+ * started: the child leads a group created for it. The shared daemon is not in
+ * it, because the CLI starts that in a session of its own. Returns false when
+ * nothing is left to signal.
+ */
+function signalWatch(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
+  if (child.pid === undefined) {
+    return false; // it never started
+  }
+  try {
+    process.kill(OWN_GROUP ? -child.pid : child.pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function runGhMonitorOnce(
