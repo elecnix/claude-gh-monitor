@@ -17,11 +17,18 @@ class FakeTimers implements Timers {
   }
 
   advance(ms: number): void {
-    this.now += ms;
-    for (const entry of this.due.filter((e) => e.at <= this.now)) {
-      this.due = this.due.filter((other) => other !== entry);
-      entry.run();
+    const end = this.now + ms;
+    for (;;) {
+      // Looked up again each time, because a callback can cancel or add timers.
+      const next = this.due.filter((e) => e.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) {
+        break;
+      }
+      this.due = this.due.filter((other) => other !== next);
+      this.now = next.at;
+      next.run();
     }
+    this.now = end;
   }
 
   get pending(): number {
@@ -203,6 +210,24 @@ describe("NoticeGate", () => {
     g.timers.advance(60 * MINUTE);
     expect(g.out).toHaveLength(2);
   });
+
+  // The texts gh monitor prints for the start and the end of each condition.
+  for (const [down, up] of [
+    ["⚠️ API degraded (graphql) on o/r#1: 502", "✅ API recovered (graphql) on o/r#1"],
+    ["⚠️ broker transport down for 2m0s after 7 failed reconnect attempts", "✅ broker transport recovered: connected since 10:00"],
+    ["⚠️ sub-daemon x has received no events since 10:00", "✅ sub-daemon x receives events again and has held for 5m0s"],
+    ["⚠️ polling paused on o/r#1: the account's REST budget has 400 requests left", "✅ polling resumed on o/r#1 after the budget reset"],
+    ["⚠️ reading PR state over REST because GraphQL is exhausted on o/r#1", "✅ reading PR state over GraphQL again on o/r#1"],
+    ["⚠️ GraphQL budget low on o/r#1: no longer watching annotations", "✅ GraphQL budget recovered on o/r#1: resuming full monitoring"],
+  ] as Array<[string, string]>) {
+    test(`"${up}" ends its episode, and the next failure is news`, () => {
+      const g = gate();
+      g.push({ type: "degraded", message: down }, { type: "degraded", message: up });
+      g.timers.advance(5 * MINUTE);
+      g.push({ type: "degraded", message: down });
+      expect(g.out.map((e) => e.message)).toEqual([down, up, down]);
+    });
+  }
 
   test("close drops what is pending and everything after it", () => {
     const g = gate();

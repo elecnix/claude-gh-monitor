@@ -371,6 +371,9 @@ export function spawnGhMonitor(
 
   return {
     child,
+    // `close` settles a watch, and it fires only when no process holds the
+    // watch's output any more. The group's id may then belong to a stranger, so
+    // a settled watch is never signalled.
     stop: () => (stopping ??= settled ? Promise.resolve(true) : endWatch(child)),
   };
 }
