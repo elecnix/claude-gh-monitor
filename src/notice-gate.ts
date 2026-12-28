@@ -22,8 +22,11 @@ const realTimers: Timers = {
 interface Episode {
   /** The session was told of this episode's start. */
   told: boolean;
-  /** Recoveries seen since the start was told, the latest last. */
-  recoveries: MonitorEvent[];
+  /** The first recovery that did not hold. */
+  relapsed?: MonitorEvent;
+  /** The latest recovery, while nothing has failed since. */
+  recovery?: MonitorEvent;
+  /** Cancels the pending timer, when there is one. */
   cancel?: () => void;
 }
 
@@ -66,7 +69,7 @@ export class NoticeGate {
       // text is what makes it new.
       const key = `text:${event.message ?? ""}`;
       if (!this.episodes.has(key)) {
-        this.episodes.set(key, { told: true, recoveries: [] });
+        this.episodes.set(key, { told: true });
         this.relay(event);
       }
     } else if (isRecovery(event)) {
@@ -90,12 +93,14 @@ export class NoticeGate {
     if (open?.told) {
       open.cancel?.();
       open.cancel = undefined;
+      open.relapsed ??= open.recovery;
+      open.recovery = undefined;
       return;
     }
     if (open) {
       return; // still inside its grace period
     }
-    const episode: Episode = { told: false, recoveries: [] };
+    const episode: Episode = { told: false };
     this.episodes.set(surface, episode);
     const tell = () => {
       episode.cancel = undefined;
@@ -114,33 +119,31 @@ export class NoticeGate {
     if (!episode) {
       return; // the session never heard that anything was wrong
     }
-    episode.cancel?.();
     if (!episode.told) {
+      episode.cancel?.();
       this.episodes.delete(surface);
       return;
     }
-    // The first and the latest are enough to state the whole episode.
-    episode.recoveries = [...episode.recoveries.slice(0, 1), event];
-    episode.cancel = this.timers.after(STEADY_MS, () => {
+    episode.recovery = event;
+    // A second recovery with no failure in between doesn't restart the wait.
+    episode.cancel ??= this.timers.after(STEADY_MS, () => {
       this.episodes.delete(surface);
-      this.relay(closing(episode.recoveries));
+      this.relay(closing(episode.recovery ?? event, episode.relapsed));
     });
   }
 }
 
 /**
- * The notice that ends an episode: the latest recovery. A recovery can state a
- * window whose events were missed, so when earlier ones did not hold, the
- * notice quotes the first, where the episode's gaps begin.
+ * The notice that ends an episode: the recovery that held. A recovery can
+ * state a window whose events were missed, so when an earlier one did not
+ * hold, the notice quotes it, because the episode's gaps begin there.
  */
-function closing(recoveries: MonitorEvent[]): MonitorEvent {
-  const last = recoveries[recoveries.length - 1]!;
-  const first = recoveries[0]!;
-  if (first === last || first.message === last.message) {
-    return last;
+function closing(held: MonitorEvent, relapsed?: MonitorEvent): MonitorEvent {
+  if (!relapsed || relapsed.message === held.message) {
+    return held;
   }
-  const note = `It failed again after earlier recoveries. The first was: ${first.message ?? ""}`;
-  return { ...last, detail: last.detail ? `${last.detail}\n\n${note}` : note };
+  const note = `It failed again after earlier recoveries. The first was: ${relapsed.message ?? ""}`;
+  return { ...held, detail: held.detail ? `${held.detail}\n\n${note}` : note };
 }
 
 /** Every recovery the CLI announces carries this mark. */

@@ -192,6 +192,18 @@ describe("NoticeGate", () => {
     expect(g.out[1]?.detail).toContain("10:00 and 10:01");
   });
 
+  test("a second recovery without a failure neither claims one nor delays the notice", () => {
+    const g = gate();
+    const back = { type: "degraded", message: "✅ broker transport recovered: connected since 10:00" };
+    g.push(brokerDrop, brokerBack);
+    g.timers.advance(3 * MINUTE);
+    g.push(back);
+    g.timers.advance(2 * MINUTE);
+    expect(g.out).toEqual([brokerDrop, back]);
+    g.timers.advance(60 * MINUTE);
+    expect(g.out).toHaveLength(2);
+  });
+
   test("close drops what is pending and everything after it", () => {
     const g = gate();
     g.push(lost, brokerDrop, brokerBack);

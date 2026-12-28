@@ -71,6 +71,7 @@ async function startServer(gh: string) {
     stdio: ["pipe", "pipe", "pipe"],
     env: { ...process.env, GH_MONITOR_BIN: gh, GH_MONITOR_ASSUME_CHANNEL: "1" },
   });
+  cleanups.push(() => server.kill("SIGKILL"));
   const lines: Array<{ id?: number; method?: string; result?: any }> = [];
   let buffer = "";
   server.stdout.setEncoding("utf8");
@@ -92,7 +93,6 @@ async function startServer(gh: string) {
   };
   await call({ action: "start", url: "o/r#1" });
   await until("events flow", () => events() > 2);
-  cleanups.push(() => server.kill("SIGKILL"));
   return { server, call, events };
 }
 
