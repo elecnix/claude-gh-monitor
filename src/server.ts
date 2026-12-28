@@ -17,6 +17,7 @@ import {
   type MonitorOptions,
   type Target,
 } from "./gh-monitor";
+import { NoticeGate } from "./notice-gate";
 
 const SERVER_NAME = "claude-gh-monitor";
 const SERVER_VERSION = "0.1.4";
@@ -33,7 +34,7 @@ interface ActiveMonitor {
   handle: MonitorHandle | null;
   lastEvent: string | null;
   lastCommit: string | null;
-  degradedSurface: string | null;
+  gate: NoticeGate;
 }
 
 interface JsonRpcRequest {
@@ -59,16 +60,17 @@ process.stdin.on("end", () => {
   if (inputBuffer.trim()) {
     void handleLine(inputBuffer);
   }
-  stopAll();
+  void stopAll();
 });
-process.on("SIGINT", () => {
-  stopAll();
-  process.exit(0);
-});
-process.on("SIGTERM", () => {
-  stopAll();
-  process.exit(0);
-});
+// A watch runs in a process group of its own, so no signal the session's
+// terminal sends reaches it. The server ends its watches before it exits. When
+// the server is killed outright, the extension's orphan guard ends them within
+// a few seconds, because the process that started the watch is gone.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    void stopAll().finally(() => process.exit(0));
+  });
+}
 
 async function handleLine(line: string): Promise<void> {
   const value = line.trim();
@@ -211,7 +213,7 @@ async function callTool(params: Record<string, unknown> | undefined) {
       case "check":
         return await checkAction(args);
       case "stop":
-        return stopAction(args);
+        return await stopAction(args);
       default:
         return result(`Unknown action: ${action || "(missing)"}`, true);
     }
@@ -244,13 +246,19 @@ function startAction(args: Record<string, unknown>) {
     handle: null,
     lastEvent: null,
     lastCommit: null,
-    degradedSurface: null,
+    gate: new NoticeGate((event) => {
+      const channel = eventToChannel(event, target);
+      if (channel) {
+        emitChannel(channel);
+      }
+    }),
   };
   monitors.set(key, monitor);
 
   monitor.handle = spawnGhMonitor(target, options, {
-    onEvent: (event) => handleEvent(key, monitor, event),
+    onEvent: (event) => handleEvent(monitor, event),
     onExit: (code, stderr) => {
+      monitor.gate.close();
       if (monitors.get(key) !== monitor) {
         return;
       }
@@ -277,22 +285,8 @@ function startAction(args: Record<string, unknown>) {
   );
 }
 
-function handleEvent(
-  key: string,
-  monitor: ActiveMonitor,
-  event: MonitorEvent,
-): void {
+function handleEvent(monitor: ActiveMonitor, event: MonitorEvent): void {
   monitor.lastEvent = event.type;
-
-  if (event.type === "degraded") {
-    const surface = event.degraded_surface || "api";
-    if (monitor.degradedSurface === surface) {
-      return;
-    }
-    monitor.degradedSurface = surface;
-  } else {
-    monitor.degradedSurface = null;
-  }
 
   if (event.type === "new-commit") {
     const commit = event.commit_short_oid || event.commit_url || null;
@@ -304,20 +298,7 @@ function handleEvent(
     }
   }
 
-  const channel = eventToChannel(event, monitor.target);
-  if (channel) {
-    emitChannel(channel);
-  }
-
-  if (event.type === "merged" || event.type === "closed") {
-    // gh monitor exits after these terminal events. Keep the entry until the
-    // child closes so status still names the target during exit handling.
-    monitor.lastEvent = event.type;
-  }
-
-  if (monitors.get(key) !== monitor) {
-    return;
-  }
+  monitor.gate.push(event);
 }
 
 async function checkAction(args: Record<string, unknown>) {
@@ -354,15 +335,16 @@ async function checkAction(args: Record<string, unknown>) {
   );
 }
 
-function stopAction(args: Record<string, unknown>) {
+async function stopAction(args: Record<string, unknown>) {
   const hasTarget = Boolean(
     args.url || args.owner || args.repo || args.pr_number || args.run_id,
   );
 
   if (!hasTarget) {
     const count = monitors.size;
-    stopAll();
-    return result(`Stopped ${count} monitor(s).`);
+    return (await stopAll())
+      ? result(`Stopped ${count} monitor(s).`)
+      : result(`Stopped ${count} monitor(s), but ${STUCK}`, true);
   }
 
   const target = targetFromArgs(args);
@@ -371,9 +353,18 @@ function stopAction(args: Record<string, unknown>) {
   if (!monitor) {
     return result(`Not monitoring ${targetLabel(target)}.`, true);
   }
-  monitor.handle?.stop();
   monitors.delete(key);
-  return result(`Stopped monitoring ${targetLabel(target)}.`);
+  return (await stopMonitor(monitor))
+    ? result(`Stopped monitoring ${targetLabel(target)}.`)
+    : result(`Stopped monitoring ${targetLabel(target)}, but ${STUCK}`, true);
+}
+
+const STUCK = "a process of the watch did not end. Nothing it prints reaches this session.";
+
+/** Silences the watch at once, then ends its processes. */
+async function stopMonitor(monitor: ActiveMonitor): Promise<boolean> {
+  monitor.gate.close();
+  return (await monitor.handle?.stop()) ?? true;
 }
 
 function targetFromArgs(args: Record<string, unknown>): Target {
@@ -450,11 +441,10 @@ function statusText(): string {
   return lines.join("\n");
 }
 
-function stopAll(): void {
-  for (const monitor of monitors.values()) {
-    monitor.handle?.stop();
-  }
+async function stopAll(): Promise<boolean> {
+  const stopping = [...monitors.values()].map(stopMonitor);
   monitors.clear();
+  return (await Promise.all(stopping)).every(Boolean);
 }
 
 function emitChannel(event: ChannelEvent): void {

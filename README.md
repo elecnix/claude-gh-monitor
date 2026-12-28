@@ -96,6 +96,8 @@ gh_monitor(action="stop", url="owner/repo#42")
 gh_monitor(action="stop")
 ```
 
+A stop ends `gh` and the extension it started. It waits for both, and the plugin drops anything they print in the meantime, so a stopped monitor can't wake the session again.
+
 `gh monitor` exits on its own after a merge, close, or completed workflow run.
 
 ## Event delivery
@@ -120,7 +122,11 @@ Each event becomes:
 </channel>
 ```
 
-The plugin suppresses the initial `first-poll` snapshot. It also suppresses repeated `degraded` events for the same API surface and duplicate `new-commit` events for the same commit. Claude Code queues channel events while Claude is working and delivers them in order.
+The plugin suppresses the initial `first-poll` snapshot. It also suppresses duplicate `new-commit` events for the same commit.
+
+A `degraded` notice names what failed, such as `graphql` or `broker`. The session gets one. If that part recovers and fails again many times, the plugin says nothing more until a recovery has held for five minutes, and then it announces that recovery. When the CLI loses its daemon, the plugin waits two minutes before it tells the session.
+
+Claude Code queues channel events while Claude is working and delivers them in order.
 
 Use the `events` parameter to limit what the child emits:
 
